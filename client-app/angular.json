@@ -11,9 +11,15 @@
         "build": {
           "builder": "@angular-devkit/build-angular:application",
           "options": {
-            "outputPath": "../src/OrderManager.Api/wwwroot",
+            "outputPath": {
+              "base": "../src/OrderManager.Api/wwwroot",
+              "browser": ""
+            },
             "index": "src/index.html",
             "browser": "src/main.ts",
+            "polyfills": [
+              "zone.js"
+            ],
             "tsConfig": "tsconfig.app.json"
           }
         }
