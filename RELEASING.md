@@ -5,7 +5,7 @@ Releases are automated from [Conventional Commits](https://www.conventionalcommi
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
 | [`changelog.yml`](.github/workflows/changelog.yml) | push to `main` | Computes the next version, regenerates `CHANGELOG.md`, commits it to `main` with `[skip ci]`, creates the `vX.Y.Z` tag, then calls `release.yml` |
-| [`release.yml`](.github/workflows/release.yml) | push of a `v*` tag, call from `changelog.yml`, or manual run | Builds and pushes the Docker image to GHCR and creates the GitHub Release |
+| [`release.yml`](.github/workflows/release.yml) | push of a `v*` tag, call from `changelog.yml`, or manual run | Builds the Docker image, smoke-tests it, then pushes it to GHCR and creates the GitHub Release |
 
 ## Commit format
 
@@ -47,6 +47,7 @@ Commits that do not follow the format are ignored by the version calculation.
 3. `changelog.yml` then calls `release.yml` for the new tag. (Tags pushed with `GITHUB_TOKEN` do not trigger `on: push: tags` workflows, so the call is explicit.)
 4. `release.yml`:
    - builds the image from the root [`Dockerfile`](Dockerfile) (Angular `client-app` → API `wwwroot`, `dotnet publish` of `src/OrderManager.Api`, `mcr.microsoft.com/dotnet/aspnet:8.0` runtime);
+   - runs the pre-release smoke tests ([`scripts/smoke-test.sh`](scripts/smoke-test.sh)) against that image: it starts the container and checks `/`, the SPA fallback `/orders`, `/swagger/v1/swagger.json` and the `/api/products`, `/api/customers`, `/api/inventory`, `/api/orders` endpoints (seeded data present). If any check fails, the run stops and nothing is pushed or released;
    - pushes it to GHCR as `X.Y.Z` and `latest`;
    - creates the GitHub Release `vX.Y.Z` whose body is the tag's `CHANGELOG.md` section followed by GitHub's auto-generated notes, and attaches `CHANGELOG.md`.
 
@@ -64,6 +65,13 @@ docker run -p 8080:8080 -v ordermanager-data:/app/data ghcr.io/codev-workshops/o
 ```
 
 The app listens on port `8080`; the SQLite database is at `/app/data/ordermanager.db` (override with `ConnectionStrings__DefaultConnection`). The package is created on the first release; make it public in the package settings if it should be pullable without a login.
+
+Run the smoke tests locally before tagging by hand:
+
+```bash
+docker build -t ordermanager:local .
+scripts/smoke-test.sh ordermanager:local
+```
 
 ## Manual and hotfix releases
 

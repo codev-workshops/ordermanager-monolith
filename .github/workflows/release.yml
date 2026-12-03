@@ -1,4 +1,5 @@
-# Builds and publishes the Docker image and GitHub Release for a vX.Y.Z tag.
+# Builds the Docker image for a vX.Y.Z tag, smoke-tests it, then publishes it
+# and the GitHub Release.
 # Triggered by a manually pushed v* tag, by changelog.yml after it creates a tag,
 # or manually (workflow_dispatch) to rebuild an existing tag.
 name: Release
@@ -65,15 +66,28 @@ jobs:
             type=semver,pattern={{version}},value=${{ env.TAG }}
             type=raw,value=latest
 
-      - name: Build and push image
+      - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          load: true
+          push: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Pre-release validation: nothing is published unless the built image passes.
+      - name: Smoke test image
+        run: scripts/smoke-test.sh "${IMAGE,,}:${VERSION}"
+
+      - name: Push image
+        run: |
+          while read -r tag; do
+            [[ -n "$tag" ]] && docker push "$tag"
+          done <<< "$TAGS"
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
 
       - name: Extract CHANGELOG.md section
         run: |
