@@ -50,6 +50,10 @@ This monolith is designed to be decomposed into microservices that conform to th
 
 See the companion IaC repo: [app_dotnet-angular-monolith-iac](https://github.com/Cognition-Partner-Workshops/app_dotnet-angular-monolith-iac)
 
+## Releases
+
+Versions, tags, Docker images and GitHub Releases are produced automatically from [Conventional Commits](https://www.conventionalcommits.org/) merged to `main`. See [RELEASING.md](RELEASING.md) for the commit format and release process, and [CHANGELOG.md](CHANGELOG.md) for release history. Images are published to `ghcr.io/codev-workshops/ordermanager-monolith`.
+
 ## License
 
 MIT
