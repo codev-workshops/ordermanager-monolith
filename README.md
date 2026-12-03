@@ -50,6 +50,14 @@ This monolith is designed to be decomposed into microservices that conform to th
 
 See the companion IaC repo: [app_dotnet-angular-monolith-iac](https://github.com/Cognition-Partner-Workshops/app_dotnet-angular-monolith-iac)
 
+## Feature flags
+
+Declare feature flags in the `FeatureManagement` section of `src/OrderManager.Api/appsettings*.json` (the [Microsoft.FeatureManagement](https://learn.microsoft.com/azure/azure-app-configuration/feature-management-dotnet-reference) format). Flags are meant to be short-lived. The [Feature flag age](.github/workflows/feature-flags.yml) check runs on every PR, on pushes to `main`, and daily. It fails when a flag has been in the codebase for more than 30 days, counted from the commit that last added the flag's name to its settings file. To fix a failure, remove the flag and its dead code path. Run the check locally with `python3 scripts/check-feature-flag-age.py`.
+
+## Releases
+
+Versions, tags, Docker images and GitHub Releases are produced automatically from [Conventional Commits](https://www.conventionalcommits.org/) merged to `main`. See [RELEASING.md](RELEASING.md) for the commit format and release process, and [CHANGELOG.md](CHANGELOG.md) for release history. Images are published to `ghcr.io/codev-workshops/ordermanager-monolith`.
+
 ## License
 
 MIT

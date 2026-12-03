@@ -1,0 +1,57 @@
+# Runs on every push to main: computes the next semver from conventional commits,
+# regenerates CHANGELOG.md, commits it back to main with [skip ci], tags vX.Y.Z,
+# then calls release.yml for that tag.
+name: Changelog
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: changelog-main
+  cancel-in-progress: false
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    outputs:
+      skipped: ${{ steps.changelog.outputs.skipped }}
+      tag: ${{ steps.changelog.outputs.tag }}
+      version: ${{ steps.changelog.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Bump version, update CHANGELOG.md and tag
+        id: changelog
+        uses: TriPSs/conventional-changelog-action@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          preset: conventionalcommits
+          tag-prefix: v
+          output-file: CHANGELOG.md
+          release-count: 0
+          skip-version-file: true
+          fallback-version: 0.1.0
+          skip-on-empty: true
+          skip-ci: true
+          git-message: "chore(release): {version}"
+          git-user-name: github-actions[bot]
+          git-user-email: 41898282+github-actions[bot]@users.noreply.github.com
+          git-branch: main
+
+  # Tags pushed with GITHUB_TOKEN do not trigger other workflows,
+  # so the release workflow is called directly for the new tag.
+  release:
+    needs: changelog
+    if: needs.changelog.outputs.skipped == 'false'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.changelog.outputs.tag }}
+    permissions:
+      contents: write
+      packages: write
