@@ -9,3 +9,6 @@ dist/
 *.db
 appsettings.Development.json
 package-lock.json
+src/OrderManager.Api/wwwroot/
+*.db-shm
+*.db-wal
