@@ -1,0 +1,77 @@
+# git-cliff configuration: builds CHANGELOG.md and release notes from Conventional Commits
+# and computes the next semantic version from them. See RELEASING.md.
+# https://git-cliff.org/docs/configuration
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to this project are documented in this file.
+It is generated from [Conventional Commits](https://www.conventionalcommits.org/) by
+[git-cliff](https://git-cliff.org/); do not edit it by hand. See [RELEASING.md](RELEASING.md).
+
+The project follows [Semantic Versioning](https://semver.org/).
+
+"""
+body = """
+{%- macro remote_url() -%}
+  https://github.com/codev-workshops/ordermanager-monolith
+{%- endmacro -%}
+{% if version %}\
+    {% if previous.version %}\
+        ## [{{ version | trim_start_matches(pat="v") }}]({{ self::remote_url() }}/compare/{{ previous.version }}...{{ version }}) - {{ timestamp | date(format="%Y-%m-%d") }}
+    {% else %}\
+        ## [{{ version | trim_start_matches(pat="v") }}]({{ self::remote_url() }}/releases/tag/{{ version }}) - {{ timestamp | date(format="%Y-%m-%d") }}
+    {% endif %}\
+{% else %}\
+    ## [Unreleased]
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}
+    ### {{ group | striptags | trim | upper_first }}
+    {% for commit in commits %}
+        - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
+          {% if commit.breaking %}**BREAKING** {% endif %}\
+          {{ commit.message | split(pat="\n") | first | upper_first | trim }} \
+          ([{{ commit.id | truncate(length=7, end="") }}]({{ self::remote_url() }}/commit/{{ commit.id }}))\
+    {% endfor %}
+{% endfor %}
+"""
+footer = ""
+trim = true
+render_always = true
+postprocessors = []
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+commit_preprocessors = [
+  # Link "(#123)" PR/issue references.
+  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/codev-workshops/ordermanager-monolith/issues/${1}))" },
+]
+protect_breaking_commits = true
+commit_parsers = [
+  { message = "^chore\\(changelog\\)", skip = true },
+  { message = "^chore\\(release\\)", skip = true },
+  { message = "^feat", group = "<!-- 0 -->Features" },
+  { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = "^revert", group = "<!-- 3 -->Reverts" },
+  { message = "^refactor", group = "<!-- 4 -->Refactoring" },
+  { message = "^doc", group = "<!-- 5 -->Documentation" },
+  { message = "^test", group = "<!-- 6 -->Tests" },
+  { message = "^build", group = "<!-- 7 -->Build" },
+  { message = "^ci", group = "<!-- 8 -->CI" },
+  { message = "^style", group = "<!-- 9 -->Styling" },
+  { message = "^chore", group = "<!-- 10 -->Miscellaneous" },
+]
+filter_commits = false
+tag_pattern = "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+topo_order = false
+sort_commits = "oldest"
+
+[bump]
+# feat -> minor, fix/perf/other -> patch, "!" or "BREAKING CHANGE:" -> major.
+features_always_bump_minor = true
+breaking_always_bump_major = true
+initial_tag = "v0.1.0"

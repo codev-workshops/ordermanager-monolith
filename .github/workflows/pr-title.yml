@@ -1,0 +1,32 @@
+name: PR title
+
+# PRs are usually squash-merged, so the PR title becomes the commit on main that
+# git-cliff reads. Enforce Conventional Commits so CHANGELOG.md and version bumps are right.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  conventional-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            revert
+            refactor
+            docs
+            test
+            build
+            ci
+            style
+            chore
+          requireScope: false

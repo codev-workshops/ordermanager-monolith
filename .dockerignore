@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+**/node_modules/
+**/.angular/
+**/dist/
+**/*.db
+src/OrderManager.Api/wwwroot/
+.git/
+.github/
+.vs/
+*.md
+!README.md

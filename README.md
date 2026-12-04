@@ -43,6 +43,22 @@ dotnet run --project src/OrderManager.Api/OrderManager.Api.csproj
 
 The application will be available at `https://localhost:5001`.
 
+### Run with Docker
+
+```bash
+docker build -t ordermanager .
+docker run -p 8080:8080 ordermanager
+```
+
+The application will be available at `http://localhost:8080`.
+
+## Releases
+
+Versions follow [Semantic Versioning](https://semver.org/) via `vX.Y.Z` git tags. Releases, the
+Docker image (`ghcr.io/codev-workshops/ordermanager-monolith`) and [CHANGELOG.md](CHANGELOG.md)
+are generated from [Conventional Commits](https://www.conventionalcommits.org/). See
+[RELEASING.md](RELEASING.md).
+
 ## Decomposition Targets
 
 This monolith is designed to be decomposed into microservices that conform to the

@@ -1,0 +1,278 @@
+name: Release
+
+# Cuts a semantic-version release: computes the version from Conventional Commits (or takes
+# an explicit one), tags vX.Y.Z, builds and pushes the Docker image to GHCR with the version
+# tags, and creates a GitHub Release with git-cliff release notes. See RELEASING.md.
+#
+#   - workflow_dispatch: the normal way to release; creates and pushes the tag itself.
+#   - push of a vX.Y.Z tag: releases a tag created by hand.
+#   - pull_request: dry run (tests + image build, nothing pushed or tagged).
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump (auto = derived from Conventional Commits since the last tag)"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      version:
+        description: "Explicit version instead of a bump, e.g. 1.2.0 or 1.3.0-rc.1 (optional)"
+        type: string
+        required: false
+      dry_run:
+        description: "Compute the version and build the image without tagging, pushing or releasing"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - cliff.toml
+      - .github/workflows/release.yml
+      - .github/workflows/changelog.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GIT_CLIFF_VERSION: "2.14.2"
+  REGISTRY: ghcr.io
+
+jobs:
+  version:
+    name: Determine version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      publish: ${{ steps.version.outputs.publish }}
+      create_tag: ${{ steps.version.outputs.create_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        run: pipx install "git-cliff==${GIT_CLIFF_VERSION}"
+
+      - name: Compute version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+          publish=true
+          create_tag=false
+
+          case "$EVENT" in
+            push)
+              tag="$REF_NAME"
+              ;;
+            workflow_dispatch)
+              if [ "$REF" != "refs/heads/main" ]; then
+                echo "::error::Releases are cut from main (ran on $REF)."; exit 1
+              fi
+              if [ -n "$INPUT_VERSION" ]; then
+                tag="v${INPUT_VERSION#v}"
+              elif [ "$INPUT_BUMP" = "auto" ]; then
+                tag="$(git cliff --bumped-version)"
+              else
+                tag="$(git cliff --bumped-version --bump "$INPUT_BUMP")"
+              fi
+              if [ "$DRY_RUN" = "true" ]; then publish=false; else create_tag=true; fi
+              ;;
+            pull_request)
+              tag="$(git cliff --bumped-version)"
+              publish=false
+              ;;
+          esac
+
+          version="${tag#v}"
+          if ! [[ "$version" =~ $semver ]]; then
+            echo "::error::'$tag' is not a valid semantic version (expected vMAJOR.MINOR.PATCH[-PRERELEASE])."; exit 1
+          fi
+          if [ "$create_tag" = "true" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "::error::Tag $tag already exists."; exit 1
+          fi
+          latest="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' 2>/dev/null || echo none)"
+          if [ "$create_tag" = "true" ] && [ "$latest" != "none" ] && [ "$tag" != "$latest" ] \
+             && [ "$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n1)" != "$version" ]; then
+            echo "::error::$tag is lower than the latest release $latest."; exit 1
+          fi
+
+          prerelease=false
+          [[ "$version" == *-* ]] && prerelease=true
+
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+            echo "publish=$publish"
+            echo "create_tag=$create_tag"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release $tag"
+            echo "| | |"; echo "|---|---|"
+            echo "| Previous release | $latest |"
+            echo "| Version | $version |"
+            echo "| Pre-release | $prerelease |"
+            echo "| Publish (tag, image push, GitHub Release) | $publish |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test OrderManager.sln -c Release
+
+  tag:
+    name: Create tag
+    needs: [version, test]
+    if: needs.version.outputs.create_tag == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Push annotated tag
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "refs/tags/$TAG"
+
+  docker:
+    name: Docker image
+    needs: [version, test, tag]
+    # Dry runs still build the image when tests fail; publishing always requires green tests.
+    if: >-
+      ${{ !cancelled() && needs.version.result == 'success' && needs.tag.result != 'failure'
+      && (needs.test.result == 'success' || needs.version.outputs.publish != 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.create_tag == 'true' && needs.version.outputs.tag || github.sha }}
+
+      - name: Image name
+        id: image
+        run: echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: needs.version.outputs.publish == 'true'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.version }}
+            type=semver,pattern={{major}},value=${{ needs.version.outputs.version }},enable=${{ !startsWith(needs.version.outputs.version, '0.') }}
+            type=raw,value=latest,enable=${{ needs.version.outputs.prerelease == 'false' }}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ needs.version.outputs.publish == 'true' }}
+          build-args: VERSION=${{ needs.version.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  github-release:
+    name: GitHub Release
+    needs: [version, docker]
+    if: ${{ !cancelled() && needs.docker.result == 'success' && needs.version.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        run: pipx install "git-cliff==${GIT_CLIFF_VERSION}"
+
+      - name: Generate release notes
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          IMAGE: ${{ needs.docker.outputs.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DIGEST: ${{ needs.docker.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Pre-release tags are outside cliff.toml's tag_pattern, so render them as unreleased.
+          if git cliff --current --strip all --output notes.md 2>/dev/null && [ -s notes.md ]; then :; else
+            git cliff --unreleased --tag "$TAG" --strip all --output notes.md
+          fi
+          {
+            echo
+            echo "### Docker image"
+            echo
+            echo '```'
+            echo "docker pull ${IMAGE}:${VERSION}"
+            echo '```'
+            echo
+            echo "Digest: \`${DIGEST}\`"
+          } >> notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          args=(--title "$TAG" --notes-file notes.md --verify-tag)
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); else args+=(--latest); fi
+          gh release create "$TAG" "${args[@]}"
+
+  changelog:
+    name: Update CHANGELOG.md
+    needs: [version, github-release]
+    if: ${{ !cancelled() && needs.github-release.result == 'success' }}
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/changelog.yml
