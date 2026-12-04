@@ -221,7 +221,7 @@ jobs:
   github-release:
     name: GitHub Release
     needs: [version, docker]
-    if: ${{ !cancelled() && !failure() && needs.version.outputs.publish == 'true' }}
+    if: ${{ !cancelled() && needs.docker.result == 'success' && needs.version.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
