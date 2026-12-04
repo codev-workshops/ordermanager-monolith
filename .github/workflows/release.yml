@@ -164,7 +164,10 @@ jobs:
   docker:
     name: Docker image
     needs: [version, test, tag]
-    if: ${{ !cancelled() && !failure() }}
+    # Dry runs still build the image when tests fail; publishing always requires green tests.
+    if: >-
+      ${{ !cancelled() && needs.version.result == 'success' && needs.tag.result != 'failure'
+      && (needs.test.result == 'success' || needs.version.outputs.publish != 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
