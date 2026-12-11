@@ -7,37 +7,46 @@ namespace OrderManager.Api.Services;
 public class OrderService
 {
     private readonly AppDbContext _context;
+    private readonly ICustomerClient _customerClient;
 
-    public OrderService(AppDbContext context)
+    public OrderService(AppDbContext context, ICustomerClient customerClient)
     {
         _context = context;
+        _customerClient = customerClient;
     }
 
     public async Task<List<Order>> GetAllOrdersAsync()
     {
-        return await _context.Orders
-            .Include(o => o.Customer)
+        var orders = await _context.Orders
             .Include(o => o.Items).ThenInclude(i => i.Product)
             .OrderByDescending(o => o.OrderDate)
             .ToListAsync();
+
+        await EnrichOrdersWithCustomersAsync(orders);
+        return orders;
     }
 
     public async Task<Order?> GetOrderByIdAsync(int id)
     {
-        return await _context.Orders
-            .Include(o => o.Customer)
+        var order = await _context.Orders
             .Include(o => o.Items).ThenInclude(i => i.Product)
             .FirstOrDefaultAsync(o => o.Id == id);
+
+        if (order is not null)
+            await EnrichOrderWithCustomerAsync(order);
+
+        return order;
     }
 
     public async Task<Order> CreateOrderAsync(int customerId, List<(int ProductId, int Quantity)> items)
     {
-        var customer = await _context.Customers.FindAsync(customerId)
+        var customer = await _customerClient.GetCustomerByIdAsync(customerId)
             ?? throw new ArgumentException($"Customer {customerId} not found");
 
         var order = new Order
         {
             CustomerId = customerId,
+            Customer = customer,
             ShippingAddress = $"{customer.Address}, {customer.City}, {customer.State} {customer.ZipCode}"
         };
 
@@ -75,5 +84,41 @@ public class OrderService
         order.Status = status;
         await _context.SaveChangesAsync();
         return order;
+    }
+
+    private async Task EnrichOrdersWithCustomersAsync(List<Order> orders)
+    {
+        if (orders.Count == 0) return;
+
+        try
+        {
+            var customers = await _customerClient.GetAllCustomersAsync();
+            var byId = customers.ToDictionary(c => c.Id);
+            foreach (var order in orders)
+            {
+                if (byId.TryGetValue(order.CustomerId, out var customer))
+                    order.Customer = customer;
+            }
+        }
+        catch (HttpRequestException)
+        {
+        }
+        catch (TaskCanceledException)
+        {
+        }
+    }
+
+    private async Task EnrichOrderWithCustomerAsync(Order order)
+    {
+        try
+        {
+            order.Customer = await _customerClient.GetCustomerByIdAsync(order.CustomerId);
+        }
+        catch (HttpRequestException)
+        {
+        }
+        catch (TaskCanceledException)
+        {
+        }
     }
 }
